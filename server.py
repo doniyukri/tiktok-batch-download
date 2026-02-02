@@ -33,6 +33,23 @@ async def read_root():
     with open("index.html", "r", encoding="utf-8") as f:
         return f.read()
 
+def is_valid_tiktok_url(url: str) -> bool:
+    """
+    Security check: Ensure the URL is a valid TikTok link and not a local file or internal IP.
+    Prevents SSRF and Argument Injection.
+    """
+    if not url or url.startswith('-'):
+        return False
+    
+    allowed_prefixes = [
+        "https://www.tiktok.com/",
+        "https://tiktok.com/",
+        "https://m.tiktok.com/",
+        "https://vm.tiktok.com/",
+        "https://vt.tiktok.com/"
+    ]
+    return any(url.startswith(prefix) for prefix in allowed_prefixes)
+
 @app.post("/api/fetch")
 async def fetch_videos(request: FetchRequest):
     username = request.username.strip()
@@ -43,6 +60,9 @@ async def fetch_videos(request: FetchRequest):
         username = f"@{username}"
     
     profile_url = f"https://www.tiktok.com/{username}"
+    
+    if not is_valid_tiktok_url(profile_url):
+        return JSONResponse(content={"error": "Invalid profile format"}, status_code=400)
     
     # Pagination logic
     BATCH_SIZE = 10
@@ -59,6 +79,7 @@ async def fetch_videos(request: FetchRequest):
             "--no-warnings",
             "--playlist-start", str(start_index),
             "--playlist-end", str(end_index),
+            "--", # Use double dash to stop flag parsing
             profile_url
         ]
         
@@ -100,6 +121,9 @@ async def stream_video(url: str, title: str = "video"):
     """
     Streams a video directly from yt-dlp stdout to the client.
     """
+    if not is_valid_tiktok_url(url):
+        return JSONResponse(content={"error": "Unauthorized URL"}, status_code=403)
+
     # Sanitize title for filename
     safe_title = "".join([c for c in title if c.isalpha() or c.isdigit() or c in (' ', '-', '_')]).strip()
     filename = f"{safe_title}.mp4"
@@ -110,6 +134,7 @@ async def stream_video(url: str, title: str = "video"):
         sys.executable, "-m", "yt_dlp",
         "--no-warnings",
         "-o", "-", 
+        "--", # Security: stop flag parsing
         url
     ]
 
