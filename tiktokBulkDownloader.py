@@ -346,7 +346,7 @@ def show_filename_preview(url, args):
         print("This may take a moment...")
 
         # Use yt-dlp to get metadata without downloading
-        cmd_metadata = ["yt-dlp", "--dump-json", "--no-warnings", url]
+        cmd_metadata = [sys.executable, "-m", "yt_dlp", "--dump-json", "--no-warnings", url]
 
         result = subprocess.run(
             cmd_metadata,
@@ -486,7 +486,7 @@ def download_with_ytdlp(links, download_dir, use_cookies=False, use_watermark=Fa
 
             # yt-dlp command for downloading the video
             cmd_download = [
-                "yt-dlp",
+                sys.executable, "-m", "yt_dlp",
                 "--progress",
                 "--no-warnings",
                 "-o", output_template
@@ -503,7 +503,7 @@ def download_with_ytdlp(links, download_dir, use_cookies=False, use_watermark=Fa
             subprocess.run(cmd_download, check=True)
 
             # Fetch metadata for logging
-            cmd_metadata = ["yt-dlp", "--dump-json"]
+            cmd_metadata = [sys.executable, "-m", "yt_dlp", "--dump-json"]
             if use_cookies:
                 cmd_metadata += ["--cookies", "cookies.txt"]
             cmd_metadata.append(link)
@@ -580,7 +580,7 @@ def main():
 
     # Recognized arguments
     valid_args = {
-        "--cookies", "--links", "--watermark",
+        "--cookies", "--links", "--watermark", "--output",
         # Filename customization options
         "--no-date", "--title-only", "--creator-id",
         "--filename-preset", "--filename-yt-dlp", "--filename-custom",
@@ -673,6 +673,18 @@ def main():
     args['title_only'] = "--title-only" in sys.argv
     args['creator_id'] = "--creator-id" in sys.argv
 
+    # Parse --output
+    if "--output" in sys.argv:
+        try:
+            output_idx = sys.argv.index("--output") + 1
+            if output_idx < len(sys.argv):
+                args['output'] = sys.argv[output_idx]
+            else:
+                print("Error: --output requires a directory path")
+                return
+        except ValueError:
+            pass
+
     # Parse --filename-preset
     if "--filename-preset" in sys.argv:
         try:
@@ -748,14 +760,57 @@ def main():
         print("No valid links found.")
         return
 
+    # Expand profile URLs
+    expanded_links = []
+    print("Checking for profile URLs to expand...")
+    for link in links:
+        # Check if it looks like a profile URL (has @ but no specific video ID)
+        # Typical video: https://www.tiktok.com/@user/video/123
+        # Typical profile: https://www.tiktok.com/@user
+        if '@' in link and '/video/' not in link:
+            print(f"Found profile URL: {link}")
+            print("Extracting video links (this may take a moment)...")
+            try:
+                # Use yt-dlp to get all video URLs from the profile
+                cmd_extract = [
+                    sys.executable, "-m", "yt_dlp",
+                    "--print", "urls",
+                    "--flat-playlist",
+                    "--no-warnings",
+                    link
+                ]
+                result = subprocess.run(
+                    cmd_extract,
+                    capture_output=True,
+                    text=True,
+                    check=True
+                )
+                # Split lines and add non-empty ones
+                profile_links = [l.strip() for l in result.stdout.split('\n') if l.strip()]
+                print(f"Found {len(profile_links)} videos for {link}")
+                expanded_links.extend(profile_links)
+            except subprocess.CalledProcessError as e:
+                print(f"Error extracting links from profile {link}: {e}")
+                # Fallback: keep the original link, maybe yt-dlp can handle it directly (though logging might fail)
+                expanded_links.append(link)
+        else:
+            expanded_links.append(link)
+    
+    links = expanded_links
+    print(f"Total videos to process: {len(links)}")
+
     # Prompt for directory to store downloads
-    print("\nOutput Directory Options:")
-    print("- Enter a folder name (e.g., 'my_videos') to create it in the current directory")
-    print("- Enter a full path:")
-    print("  • Mac/Linux: '/Users/name/Downloads/tiktoks' or '~/Downloads/tiktoks'")
-    print("  • Windows: 'C:\\Users\\Name\\Downloads\\tiktoks' or '%USERPROFILE%\\Downloads\\tiktoks'")
-    print("- Press Enter to save videos in the current directory")
-    download_dir = input("\nEnter directory path or press Enter for current directory: ").strip()
+    if args.get('output'):
+        download_dir = args['output']
+        print(f"Using output directory from argument: {download_dir}")
+    else:
+        print("\nOutput Directory Options:")
+        print("- Enter a folder name (e.g., 'my_videos') to create it in the current directory")
+        print("- Enter a full path:")
+        print("  • Mac/Linux: '/Users/name/Downloads/tiktoks' or '~/Downloads/tiktoks'")
+        print("  • Windows: 'C:\\Users\\Name\\Downloads\\tiktoks' or '%USERPROFILE%\\Downloads\\tiktoks'")
+        print("- Press Enter to save videos in the current directory")
+        download_dir = input("\nEnter directory path or press Enter for current directory: ").strip()
 
     # Default to current directory if empty
     if not download_dir:
